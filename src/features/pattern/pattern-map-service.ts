@@ -60,6 +60,18 @@ export function applySlots(map: PatternMapV1, indices: Iterable<number>, slot: n
   return { map: { ...map, cellPaletteSlots, updatedAt: now }, operation: { changedCells, previousSlots, nextSlots, timestamp: now } };
 }
 
+/** 自动提取审查通过后的多 slot 原子写入：先完整校验，再复制一次 slots 数组并统一返回一个历史操作。 */
+export function applySlotAssignments(map: PatternMapV1, assignments: ReadonlyMap<number, number>, now = new Date().toISOString()): { map: PatternMapV1; operation: AnnotationOperation | null } {
+  const validSlots = new Set(map.palette.map((entry) => entry.slot));
+  const entries = [...assignments.entries()].filter(([index]) => Number.isInteger(index) && index >= 0 && index < map.cellPaletteSlots.length);
+  entries.forEach(([, slot]) => { if (!validSlots.has(slot)) throw new Error('自动提取结果包含已删除的色号，不能应用。'); });
+  const changed = entries.filter(([index, slot]) => map.cellPaletteSlots[index] !== slot);
+  if (!changed.length) return { map, operation: null };
+  const cellPaletteSlots = [...map.cellPaletteSlots];
+  changed.forEach(([index, slot]) => { cellPaletteSlots[index] = slot; });
+  return { map: { ...map, cellPaletteSlots, updatedAt: now }, operation: { changedCells: changed.map(([index]) => index), previousSlots: changed.map(([index]) => map.cellPaletteSlots[index]), nextSlots: changed.map(([, slot]) => slot), timestamp: now } };
+}
+
 export function replayOperation(map: PatternMapV1, operation: AnnotationOperation, direction: 'undo' | 'redo', now = new Date().toISOString()): PatternMapV1 {
   const cellPaletteSlots = [...map.cellPaletteSlots]; const slots = direction === 'undo' ? operation.previousSlots : operation.nextSlots;
   operation.changedCells.forEach((index, position) => { cellPaletteSlots[index] = slots[position]; });

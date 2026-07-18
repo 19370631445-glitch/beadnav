@@ -76,6 +76,73 @@ export interface PatternMapV1 {
   updatedAt: string;
 }
 
+/** Phase 2C 独立工作进度；只保存完成状态和导航位置，绝不写回 PatternMap。 */
+export type NavigationOrder = 'row-major' | 'serpentine' | 'column-major';
+export interface WorkProgressV1 {
+  version: 1;
+  projectId: string;
+  rows: number;
+  columns: number;
+  patternMapUpdatedAt: string;
+  /** 稀疏索引集合比 104×104 的逐格对象更紧凑。 */
+  completedCellIndices: number[];
+  /** 用于发现格子 slot 变更；仅变化的完成格会被安全清除。 */
+  slotSnapshot: number[];
+  currentBoardRow: number;
+  currentBoardColumn: number;
+  currentPaletteSlot: number | null;
+  selectedCellIndex: number | null;
+  navigationOrder: NavigationOrder;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Phase 3A 的取样颜色；它只服务本地图例匹配，绝不充当色号身份。 */
+export interface RgbColor { r: number; g: number; b: number; a?: number; }
+export interface ColorReferenceSample { color: RgbColor; capturedAt: string; }
+export interface ColorReferenceProfileV1 {
+  version: 1;
+  projectId: string;
+  paletteProfileId: string;
+  samplesByPaletteSlot: Record<string, ColorReferenceSample[]>;
+  samplingRadius: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ExtractionCellStatus = 'confident' | 'uncertain' | 'unassigned';
+export interface ExtractionThresholds { maxDistance: number; minDistanceGap: number; minReferenceSeparation: number; }
+export interface PatternExtractionCell {
+  index: number;
+  sampledColor: RgbColor | null;
+  bestPaletteSlot: number | null;
+  bestDistance: number | null;
+  secondPaletteSlot: number | null;
+  secondDistance: number | null;
+  confidence: number;
+  status: ExtractionCellStatus;
+  review: 'none' | 'slot' | 'unassigned';
+  reviewPaletteSlot: number | null;
+}
+export interface PatternExtractionStatistics { confident: number; uncertain: number; unassigned: number; elapsedMs: number; averageCellMs: number; byPaletteSlot: Record<string, number>; }
+/** 自动分析草稿与 PatternMap、WorkProgress 分库存放，必须由用户审查后才可应用。 */
+export interface PatternExtractionDraftV1 {
+  version: 1;
+  projectId: string;
+  rows: number;
+  columns: number;
+  calibrationUpdatedAt: string;
+  sourceImageFingerprint: string;
+  referenceProfileUpdatedAt: string;
+  patternMapUpdatedAt: string;
+  thresholds: ExtractionThresholds;
+  cells: PatternExtractionCell[];
+  statistics: PatternExtractionStatistics;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface PatternMapBackupV1 { version: 1; projectId: string; previousMap: PatternMapV1; replacedMapUpdatedAt: string; createdAt: string; }
+
 /** 当前正在制作的拼豆板位置，使用从 1 开始的坐标。 */
 export interface BoardPosition {
   row: number;

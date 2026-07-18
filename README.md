@@ -1,5 +1,13 @@
 # BeadNav（拼豆导航器）
 
+## Phase 3A：基于图例取色的半自动 PatternMap 生成（Web）
+
+项目详情中的“基于图例自动提取”会先为每个稳定 `PaletteEntry.slot` 采集图例参考色，再以 Canvas 读取校准后的格子内部像素，并以 Lab/ΔE 生成高置信度、不确定和未识别草稿。草稿存于本地 IndexedDB，必须经人工预览后才会一次性写入 PatternMap；不确定结果默认不覆盖手工标注。H18/H22 即使参考色接近也按不同 slot 比较，无法可靠区分时会保留为不确定。Native 本阶段显示 Web 使用提示，不读取原生像素。
+
+## Phase 2C：实体板、完成进度与下一颗导航
+
+工作台现按 `boardRows` × `boardColumns` 计算实体板块：104×104 图纸配 104×104 板为一块，配 52×52 板才是 2×2 四块。制作进度保存为独立的 WorkProgress，不会写回 PatternMap；可标记完成、查看板内/全图坐标、切换行优先/蛇形/列优先导航，并在当前色号中跳过已完成格子。
+
 ## Phase 2B：大画布与只读拼豆工作台
 
 - 标注页采用大画布优先布局：宽屏下画布与控制栏并列，画布高度约 74vh 且不低于 600px；窄屏保持单列。
@@ -7,7 +15,7 @@
 - 工作台路由为 `/project/[id]/workbench`，从项目详情的“开始拼豆”进入。它只读 PatternMap：按稳定的 `PaletteEntry.slot` 高亮，绝不按 `displayColor`、RGB、色号文本或色号数组位置归类。
 - 104×104 图纸的同色格子合并为一个 SVG Path；缩放和平移不重新筛选格子，也不会创建 10816 个 Pressable/View。
 - 工作台 UI 偏好单独保存在 Web `localStorage`（`beadnav.workbench.preferences.v1.<projectId>`）；不会写入 PatternMap、项目记录或 `updatedAt`。原生端暂用轻量会话实现。
-- 工作台仍未实现完成状态、下一颗导航、实体板切分、OCR 或自动识别。
+- OCR、自动颜色识别、自动网格识别与摄像头检查仍未实现。
 
 ## Phase 2A：色号手动标注
 

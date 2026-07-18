@@ -13,6 +13,22 @@ project-images/
 pattern-maps/
 *.pattern-map.json
 *pattern-map-v1.json
+*work-progress-v1.json
+*work-progress-v1.tmp.json
+*work-progress-v1.backup.json
+
+# Phase 3A local extraction analysis and browser-data exports
+analysis-data/
+beadnav-analysis-data/
+indexeddb-export/
+*color-reference-profile-v1.json
+*pattern-extraction-draft-v1.json
+*pattern-map-backup-v1.json
+*.indexeddb
+*.indexeddb.json
+*.tmp
+*.temp
+tmp/
 *.db
 *.db-shm
 *.db-wal

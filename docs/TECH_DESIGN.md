@@ -1,5 +1,17 @@
 # BeadNav 技术设计
 
+## Phase 3A：本地像素分析与审查草稿
+
+Web 端从现有 IndexedDB 图片 Blob 创建 object URL，再用 Canvas 的 ImageData 读取像素；不上传图片，也不调用远程 API。`ColorReferenceProfileV1` 按稳定 palette slot 保存多个参考样本，`PatternExtractionDraftV1` 保存每个格子的采样色、最佳/第二 slot、距离、置信分类与人工审查状态。两者位于 IndexedDB `beadnav-analysis-data` 的 `colorReferenceProfiles` 与 `patternExtractionDrafts`；应用前 PatternMap 快照位于 `patternMapBackups`。
+
+扫描以 128 格一批执行，每批让出浏览器主线程且支持取消。格子采样通过校准四边形的双线性内部点得到，因此支持轻微透视；仅在格子 20%–80% 内区取样。RGB 只用于像素测量，转换为 Lab 后以 CIE76 ΔE 计算距离。应用阶段先校验 PatternMap revision，再用 `applySlotAssignments` 一次复制和更新 slots；保存 PatternMap 后由既有协调器仅清理实际 slot 改变格的 WorkProgress。Native 分支只保留分析存储接口和友好提示。
+
+## Phase 2C：进度存储与板块计算
+
+`WorkProgressV1` 与 PatternMap 分开保存：Web 使用 IndexedDB `beadnav-progress-data/workProgress`；Native 使用 `Documents/beadnav/projects/<projectId>/work-progress-v1.json` 并通过临时文件和备份替换写入。完成状态保存为稀疏索引集合及 slot 快照，104×104 不会创建逐格数据库记录。PatternMap 的 code/displayColor 修改保留进度；格子 slot 变化仅清除受影响完成格；行列变化或清空 PatternMap 时清空进度。
+
+`board-layout.ts` 只用总行列和单板尺寸计算 `ceil(pattern / board)`，允许末行/末列不完整板。`navigation-order.ts` 提供行优先、蛇形与列优先三种纯顺序；工作台在完成后只更新 WorkProgress，再选择当前色号下一未完成格。
+
 ## Phase 2B：工作台渲染与只读边界
 
 `features/workbench/workbench-service.ts` 是工作台的纯业务边界：以 `cellPaletteSlots[index] === PaletteEntry.slot` 筛选索引，并通过 `generateCellsPath` 合成为单一 SVG `Path` 字符串。它不读取 `displayColor`、不做 RGB 判断、也不使用 palette 数组下标。路径、坐标列表和数量计算只依赖 PatternMap、当前 slot 与校准数据；zoom/pan 不在 memo 依赖中，因此视图移动不会重新筛选格子或重建路径。
