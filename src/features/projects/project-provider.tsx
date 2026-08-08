@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type PropsWithChildren } from 'react';
-import type { ColorReferenceProfileV1, PatternExtractionDraftV1, PatternMapBackupV1, PatternMapV1, PatternProject, WorkProgressV1 } from '@/types/pattern';
+import type { ColorReferenceProfileBackupV1, ColorReferenceProfileV1, LegendDetectionDraftV1, PatternExtractionDraftV1, PatternMapBackupV1, PatternMapV1, PatternProject, WorkProgressV1 } from '@/types/pattern';
 import { createProjectRepository } from '@/storage/create-project-repository';
 import { createProjectImageStorage } from '@/storage/create-project-image-storage';
 import { createProjectPatternStorage } from '@/storage/create-project-pattern-storage';
@@ -21,6 +21,14 @@ import { ImageImportService } from '@/features/images/image-import-service';
 
 export type ProjectDataStatus = 'initializing' | 'loading' | 'ready' | 'error';
 
+export interface PatternMapSaveReport {
+  patternMapSaved: true;
+  patternMapUpdatedAt: string;
+  workProgressStatus: 'not-found' | 'unchanged' | 'reconciled' | 'failed';
+  clearedCompletedCells: number;
+  workProgressWarning: string | null;
+}
+
 interface ProjectContextValue {
   status: ProjectDataStatus;
   projects: PatternProject[];
@@ -39,6 +47,7 @@ interface ProjectContextValue {
   loadPatternMap: (project: PatternProject) => Promise<PatternMapV1 | null>;
   createEmptyPatternMap: (project: PatternProject) => Promise<PatternMapV1>;
   savePatternMap: (projectId: string, map: PatternMapV1) => Promise<void>;
+  savePatternMapWithReport: (projectId: string, map: PatternMapV1) => Promise<PatternMapSaveReport>;
   hasPatternMap: (projectId: string) => Promise<boolean>;
   deletePatternMap: (projectId: string) => Promise<void>;
   loadWorkProgress: (projectId: string) => Promise<WorkProgressV1 | null>;
@@ -51,6 +60,10 @@ interface ProjectContextValue {
   saveExtractionDraft: (projectId: string, draft: PatternExtractionDraftV1) => Promise<void>;
   loadPatternMapBackup: (projectId: string) => Promise<PatternMapBackupV1 | null>;
   savePatternMapBackup: (projectId: string, backup: PatternMapBackupV1) => Promise<void>;
+  loadLegendDraft: (projectId: string) => Promise<LegendDetectionDraftV1 | null>;
+  saveLegendDraft: (projectId: string, draft: LegendDetectionDraftV1) => Promise<void>;
+  loadColorReferenceProfileBackup: (projectId: string) => Promise<ColorReferenceProfileBackupV1 | null>;
+  saveColorReferenceProfileBackup: (projectId: string, backup: ColorReferenceProfileBackupV1) => Promise<void>;
   deleteProjectAnalysis: (projectId: string) => Promise<void>;
 }
 
@@ -200,6 +213,34 @@ export function ProjectProvider({ children }: PropsWithChildren) {
     return patternStorage.createEmpty(project.id, project.gridCalibration.rows, project.gridCalibration.columns, project.gridCalibration.updatedAt);
   }, [patternStorage]);
 
+  const savePatternMapWithReport = useCallback(async (id: string, map: PatternMapV1): Promise<PatternMapSaveReport> => {
+    await patternStorage.save(id, map);
+    try {
+      const existingProgress = await progressStorage.load(id);
+      if (!existingProgress) {
+        return { patternMapSaved: true, patternMapUpdatedAt: map.updatedAt, workProgressStatus: 'not-found', clearedCompletedCells: 0, workProgressWarning: null };
+      }
+      const reconciled = reconcileWorkProgress(existingProgress, map);
+      if (reconciled.cleared || reconciled.reset) await progressStorage.save(id, reconciled.progress);
+      return {
+        patternMapSaved: true,
+        patternMapUpdatedAt: map.updatedAt,
+        workProgressStatus: reconciled.cleared || reconciled.reset ? 'reconciled' : 'unchanged',
+        clearedCompletedCells: reconciled.cleared,
+        workProgressWarning: null,
+      };
+    } catch (error) {
+      // 自动提取页需要把主数据成功与进度协调失败分开反馈，避免误以为结果没有写入。
+      return {
+        patternMapSaved: true,
+        patternMapUpdatedAt: map.updatedAt,
+        workProgressStatus: 'failed',
+        clearedCompletedCells: 0,
+        workProgressWarning: `PatternMap 已保存，但制作进度协调失败：${toProjectErrorMessage(error)}`,
+      };
+    }
+  }, [patternStorage, progressStorage]);
+
   return (
     <ProjectContext.Provider value={{
       status,
@@ -219,14 +260,10 @@ export function ProjectProvider({ children }: PropsWithChildren) {
       loadPatternMap,
       createEmptyPatternMap,
       savePatternMap: async (id, map) => {
-        await patternStorage.save(id, map);
-        // PatternMap 成功落盘后再协调独立进度：code/displayColor 不会清除，slot 变化只清除受影响格。
-        const existingProgress = await progressStorage.load(id);
-        if (existingProgress) {
-          const reconciled = reconcileWorkProgress(existingProgress, map);
-          if (reconciled.cleared || reconciled.reset) await progressStorage.save(id, reconciled.progress);
-        }
+        const report = await savePatternMapWithReport(id, map);
+        if (report.workProgressStatus === 'failed') throw new Error(report.workProgressWarning ?? 'PatternMap 已保存，但制作进度协调失败。');
       },
+      savePatternMapWithReport,
       hasPatternMap: (id) => patternStorage.exists(id),
       // 图纸行列变化、色卡切换等会清空 PatternMap 的操作，也必须清空与索引绑定的制作进度。
       deletePatternMap: async (id) => { await patternStorage.delete(id); await progressStorage.delete(id); await analysisStorage.deleteProject(id); },
@@ -240,6 +277,10 @@ export function ProjectProvider({ children }: PropsWithChildren) {
       saveExtractionDraft: (id, draft) => analysisStorage.saveDraft(id, draft),
       loadPatternMapBackup: (id) => analysisStorage.loadBackup(id),
       savePatternMapBackup: (id, backup) => analysisStorage.saveBackup(id, backup),
+      loadLegendDraft: (id) => analysisStorage.loadLegendDraft(id),
+      saveLegendDraft: (id, draft) => analysisStorage.saveLegendDraft(id, draft),
+      loadColorReferenceProfileBackup: (id) => analysisStorage.loadReferenceProfileBackup(id),
+      saveColorReferenceProfileBackup: (id, backup) => analysisStorage.saveReferenceProfileBackup(id, backup),
       deleteProjectAnalysis: (id) => analysisStorage.deleteProject(id),
     }}>
       {children}

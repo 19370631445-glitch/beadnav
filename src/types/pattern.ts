@@ -99,7 +99,21 @@ export interface WorkProgressV1 {
 
 /** Phase 3A 的取样颜色；它只服务本地图例匹配，绝不充当色号身份。 */
 export interface RgbColor { r: number; g: number; b: number; a?: number; }
-export interface ColorReferenceSample { color: RgbColor; capturedAt: string; }
+/** 未标记来源的旧样本视为人工样本，升级后不会被“替换自动样本”误删。 */
+/**
+ * 参考色的身份始终是 samplesByPaletteSlot 的稳定 slot；来源元数据只用于审查与失效判断。
+ * 旧数据没有 metadata 时仍按人工样本兼容读取，绝不因为升级而丢失。
+ */
+export interface ColorReferenceSample {
+  color: RgbColor;
+  /** 冗余记录稳定 slot 便于存储审计；读取仍以 samplesByPaletteSlot 的键为准，兼容旧数据。 */
+  paletteSlot?: number;
+  capturedAt: string;
+  source?: 'manual' | 'legend-auto';
+  sourceImageFingerprint?: string;
+  sourceBounds?: NormalizedRect;
+  sourceSwatchId?: string;
+}
 export interface ColorReferenceProfileV1 {
   version: 1;
   projectId: string;
@@ -124,6 +138,19 @@ export interface PatternExtractionCell {
   review: 'none' | 'slot' | 'unassigned';
   reviewPaletteSlot: number | null;
 }
+/** Phase 3C：人工只修正分析草稿，绝不直接改写 PatternMap。 */
+export interface ExtractionCorrectionRecordV1 {
+  id: string;
+  projectId: string;
+  index: number;
+  row: number;
+  column: number;
+  originalPredictedSlot: number | null;
+  userConfirmedSlot: number | null;
+  sampledColor: RgbColor | null;
+  sampledLab: { l: number; a: number; b: number } | null;
+  createdAt: string;
+}
 export interface PatternExtractionStatistics { confident: number; uncertain: number; unassigned: number; elapsedMs: number; averageCellMs: number; byPaletteSlot: Record<string, number>; }
 /** 自动分析草稿与 PatternMap、WorkProgress 分库存放，必须由用户审查后才可应用。 */
 export interface PatternExtractionDraftV1 {
@@ -137,11 +164,92 @@ export interface PatternExtractionDraftV1 {
   patternMapUpdatedAt: string;
   thresholds: ExtractionThresholds;
   cells: PatternExtractionCell[];
+  corrections?: ExtractionCorrectionRecordV1[];
   statistics: PatternExtractionStatistics;
   createdAt: string;
   updatedAt: string;
 }
 export interface PatternMapBackupV1 { version: 1; projectId: string; previousMap: PatternMapV1; replacedMapUpdatedAt: string; createdAt: string; }
+
+/** Phase 3B 图例区域与候选只用于建立参考色；绝不直接写入 PatternMap。 */
+export interface NormalizedRect { x: number; y: number; width: number; height: number; }
+export interface LegendSwatchCandidate {
+  id: string;
+  bounds: NormalizedRect;
+  center: GridPoint;
+  medianColor: RgbColor;
+  pixelVariance: number;
+  area: number;
+  detectionConfidence: number;
+  /** 卡片来源，决定页面上的绿色、黄色或手工标识，不参与 slot 身份。 */
+  source?: 'direct-detection' | 'grid-inferred' | 'manual';
+  cardBounds?: NormalizedRect;
+  /** 左侧色号、右侧数量和 OCR 默认范围均独立记录，方便人工核对。 */
+  codeBounds?: NormalizedRect;
+  countBounds?: NormalizedRect;
+  colorSampleBounds?: NormalizedRect;
+  reason?: string | null;
+}
+/** 被图例检测器拒绝的有限诊断项，只用于帮助用户调整框选范围，不会参与 OCR。 */
+export interface LegendFilteredCandidate {
+  id: string;
+  bounds: NormalizedRect;
+  reason: 'background-similar' | 'low-saturation' | 'low-contrast' | 'area-too-small' | 'area-too-large' | 'aspect-ratio' | 'merged-with-background' | 'duplicate' | 'outside-grid';
+}
+export interface LegendOcrCandidate {
+  swatchId: string;
+  /** OCR 小裁图在原图中的归一化范围，供预览和错误定位使用。 */
+  ocrBounds?: NormalizedRect | null;
+  rawText: string;
+  normalizedText: string | null;
+  confidence: number;
+  status?: 'pending' | 'success' | 'ocr-error';
+  previewStatus?: 'pending' | 'valid' | 'preview-invalid';
+  previewError?: string | null;
+  /** 未来本地 OCR 使用的预处理输入版本；不参与 slot 身份。 */
+  ocrInputVariant?: 'binary' | 'grayscale' | 'enlarged-color';
+  errorMessage?: string | null;
+  suggestedPaletteSlot: number | null;
+  candidatePaletteSlots: number[];
+}
+export interface LegendConfirmedMapping {
+  swatchId: string;
+  /** 下拉框仅表示当前选择，尚未点击确认时不能用于写入。 */
+  selectedPaletteSlot?: number | null;
+  /** 确认绑定后保存的稳定 slot；旧草稿回退使用 paletteSlot。 */
+  confirmedPaletteSlot?: number | null;
+  confirmationStatus?: 'unconfirmed' | 'confirmed' | 'ignored' | 'conflict';
+  confirmedCode?: string | null;
+  paletteSlot: number | null;
+  state: 'pending' | 'confirmed' | 'ignored';
+  sampleMode: 'append' | 'replace-auto' | 'keep-manual';
+  confirmedAt: string | null;
+}
+/** 图片、色卡或框选变化时需要失效，不能把旧候选混入新图例。 */
+export interface LegendDetectionDraftV1 {
+  version: 1;
+  projectId: string;
+  sourceImageFingerprint: string;
+  paletteUpdatedAt: string;
+  legendBounds: NormalizedRect;
+  detectedSwatches: LegendSwatchCandidate[];
+  filteredCandidates?: LegendFilteredCandidate[];
+  /** OCR 前必须由用户明确确认当前检测框。旧草稿缺少该字段时视为未确认。 */
+  detectionReviewedAt?: string | null;
+  ocrCandidates: LegendOcrCandidate[];
+  confirmedMappings: LegendConfirmedMapping[];
+  /** 已成功写入参考色的候选 ID；用于刷新后去重，不影响确认状态。 */
+  writtenReferenceSwatchIds?: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+export interface ColorReferenceProfileBackupV1 {
+  version: 1;
+  projectId: string;
+  previousProfile: ColorReferenceProfileV1 | null;
+  replacedProfileUpdatedAt: string | null;
+  createdAt: string;
+}
 
 /** 当前正在制作的拼豆板位置，使用从 1 开始的坐标。 */
 export interface BoardPosition {

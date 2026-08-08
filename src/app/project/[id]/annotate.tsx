@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Svg, { G, Path, Polygon } from 'react-native-svg';
 import { AppScreen } from '@/components/ui/app-screen';
 import { PrimaryButton } from '@/components/ui/primary-button';
@@ -149,6 +149,27 @@ function AnnotationEditor({ project }: { project: PatternProject }) {
       if (uri) releaseProjectImageUri(uri);
     };
   }, [createEmptyPatternMap, loadPatternMap, project, releaseProjectImageUri, resolveProjectImageUri]);
+
+  // 从自动提取页返回时，读取已校验落盘的新版 map；本页未保存草稿时才替换，避免覆盖用户正在画的内容。
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    const refreshIfChanged = async () => {
+      const current = mapRef.current;
+      if (!current || isDirty) return;
+      const latest = await loadPatternMap(project);
+      if (!active || !latest || latest.updatedAt === current.updatedAt) return;
+      mapRef.current = latest;
+      setMap(latest);
+      setUndo([]);
+      setRedo([]);
+      undoRef.current = [];
+      redoRef.current = [];
+      setSelected(null);
+      setMessage(`已加载自动提取写入的最新 PatternMap（revision ${latest.updatedAt}）。`);
+    };
+    void refreshIfChanged().catch((error) => { if (active) setMessage(toProjectErrorMessage(error)); });
+    return () => { active = false; };
+  }, [isDirty, loadPatternMap, project]));
 
   const persist = useCallback(async (candidate: PatternMapV1) => {
     const { revision, completed } = saveCoordinator.current.enqueue(candidate);

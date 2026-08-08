@@ -70,9 +70,31 @@ logs/
 .env.*
 .env*.local
 !.env.example
+*.secret
+*.secrets
+secrets/
+credentials/
 
 # typescript
 *.tsbuildinfo
+
+# Local-only image/analysis exports and OCR scratch files
+user-data/
+uploads/
+ocr-temp/
+ocr-previews/
+legend-previews/
+*.ocr-preview.png
+*.ocr-preview.jpg
+
+# Test/build caches and system temporary files
+coverage/
+.cache/
+.parcel-cache/
+Thumbs.db
+Desktop.ini
+*.swp
+*~
 
 example
 

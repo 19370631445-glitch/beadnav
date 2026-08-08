@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, Image, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { AppScreen } from '@/components/ui/app-screen';
 import { PrimaryButton } from '@/components/ui/primary-button';
 import { ProjectDataState } from '@/components/project-data-state';
@@ -56,6 +56,21 @@ function ProjectDetailContent({ project }: { project: PatternProject }) {
     void loadSummary().catch(() => { if (active) setAnnotationSummary(null); });
     return () => { active = false; };
   }, [loadPatternMap, project]);
+
+  // 自动提取页返回时详情页可能仍在导航栈内；焦点恢复时重新读一次持久化的 PatternMap 统计。
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    const refreshSummary = async () => {
+      if (!project.gridCalibration) { if (active) setAnnotationSummary(null); return; }
+      const map = await loadPatternMap(project);
+      if (!active) return;
+      if (!map) { setAnnotationSummary(null); return; }
+      const counts = countPatternMap(map);
+      setAnnotationSummary({ annotated: counts.annotated, unannotated: counts.unannotated, paletteCount: map.palette.length });
+    };
+    void refreshSummary().catch(() => { if (active) setAnnotationSummary(null); });
+    return () => { active = false; };
+  }, [loadPatternMap, project]));
 
   const saveName = async () => {
     if (!name.trim()) {
@@ -144,6 +159,7 @@ function ProjectDetailContent({ project }: { project: PatternProject }) {
         <PrimaryButton label={isSaving ? '正在保存…' : '保存名称'} onPress={() => void saveName()} disabled={isSaving} />
         {message ? <Text accessibilityRole="alert" style={styles.message}>{message}</Text> : null}
       </View>
+      {annotationSummary?.paletteCount ? <PrimaryButton label="进入空板制作" onPress={() => router.push(`/project/${project.id}/make` as never)} /> : null}
       <View style={styles.card}>
         <Text style={styles.label}>图纸</Text>
         {project.image && displayUri ? <Image source={{ uri: displayUri }} resizeMode="contain" style={styles.preview} onError={() => setMessage('图片无法显示，请重新导入 PNG 或 JPEG。')} /> : <Text style={styles.detail}>尚未导入图纸</Text>}
@@ -152,7 +168,7 @@ function ProjectDetailContent({ project }: { project: PatternProject }) {
         <PrimaryButton label="拍摄图纸" variant="secondary" onPress={() => requestImageSelection('camera')} disabled={isImageBusy} />
         {project.image ? <PrimaryButton label="移除图纸" variant="secondary" onPress={requestRemoveImage} disabled={isImageBusy} /> : null}
         {project.image ? <PrimaryButton label={project.gridCalibration ? '重新校准图纸网格' : '校准图纸网格'} variant="secondary" onPress={() => router.push(`/project/${project.id}/calibrate` as never)} /> : null}
-        {project.image && project.gridCalibration ? <><PrimaryButton label="标注色号" variant="secondary" onPress={() => router.push(`/project/${project.id}/annotate` as never)} />{annotationSummary?.paletteCount ? <PrimaryButton label="基于图例自动提取" variant="secondary" onPress={() => router.push(`/project/${project.id}/extract` as never)} /> : null}<PrimaryButton label="开始拼豆" onPress={() => router.push(`/project/${project.id}/workbench` as never)} />{annotationSummary ? <Text style={styles.detail}>已标注 {annotationSummary.annotated} 格 · 未标注 {annotationSummary.unannotated} 格 · 色号 {annotationSummary.paletteCount} 个</Text> : <Text style={styles.detail}>尚未创建色号标注；可先进入“标注色号”。</Text>}</> : <Text style={styles.detail}>完成图纸校准后，即可进入色号标注和拼豆工作台。</Text>}
+        {project.image && project.gridCalibration ? <><PrimaryButton label="标注色号" variant="secondary" onPress={() => router.push(`/project/${project.id}/annotate` as never)} />{annotationSummary?.paletteCount ? <><PrimaryButton label="图例自动检测与 OCR" variant="secondary" onPress={() => router.push(`/project/${project.id}/legend` as never)} /><PrimaryButton label="基于图例自动提取" variant="secondary" onPress={() => router.push(`/project/${project.id}/extract` as never)} /></> : null}<PrimaryButton label="开始拼豆" onPress={() => router.push(`/project/${project.id}/workbench` as never)} />{annotationSummary ? <Text style={styles.detail}>已标注 {annotationSummary.annotated} 格 · 未标注 {annotationSummary.unannotated} 格 · 色号 {annotationSummary.paletteCount} 个</Text> : <Text style={styles.detail}>尚未创建色号标注；可先进入“标注色号”。</Text>}</> : <Text style={styles.detail}>完成图纸校准后，即可进入色号标注和拼豆工作台。</Text>}
       </View>
       <View style={styles.card}>
         <Text style={styles.label}>当前基础状态</Text>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, Image, Platform, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import Svg, { G, Path, Polygon } from 'react-native-svg';
 import { AppScreen } from '@/components/ui/app-screen';
 import { PrimaryButton } from '@/components/ui/primary-button';
@@ -56,6 +56,7 @@ function WorkbenchEditor({ project }: { project: PatternProject }) {
   const viewportRef = useRef<View | null>(null);
   const panStart = useRef<{ x: number; y: number } | null>(null);
   const activePointer = useRef<number | null>(null);
+  const loadedMapRevision = useRef<string | null>(null);
 
   const isWide = screenWidth >= 900;
   const desiredViewportHeight = fullscreen ? Math.max(360, screenHeight - 12) : isWide ? Math.max(600, Math.round(screenHeight * 0.74)) : Math.max(430, Math.round(screenHeight * 0.58));
@@ -97,6 +98,7 @@ function WorkbenchEditor({ project }: { project: PatternProject }) {
           nextProgress = reconciled.progress;
           if (reconciled.cleared || reconciled.reset) await saveWorkProgress(project.id, nextProgress);
         }
+        loadedMapRevision.current = stored?.updatedAt ?? null;
         setPreferences(preferencesForProject); setMap(stored); setProgress(nextProgress); setImageUri(uri); setError(null); setSelectedCell(null);
     };
     void loadWorkbench().catch((cause) => { if (active) setError(toProjectErrorMessage(cause)); });
@@ -109,6 +111,33 @@ function WorkbenchEditor({ project }: { project: PatternProject }) {
     };
   }, [flushLatestProgress, loadPatternMap, loadWorkProgress, persistEmptyProgress, project, releaseProjectImageUri, resolveProjectImageUri, saveWorkProgress]);
 
+  /**
+   * 从自动提取页返回时路由页面可能没有卸载。每次重新获得焦点均比较 revision，
+   * 只有确实变更才替换内存 map，避免用旧的色号索引和 SVG Path 缓存继续渲染。
+   */
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    const refreshIfChanged = async () => {
+      if (loadedMapRevision.current === null) return;
+      const latest = await loadPatternMap(project);
+      if (!active || !latest || latest.updatedAt === loadedMapRevision.current) return;
+      const storedProgress = await loadWorkProgress(project.id);
+      let nextProgress = storedProgress ?? await persistEmptyProgress(project.id, latest);
+      const reconciled = reconcileWorkProgress(nextProgress, latest);
+      nextProgress = reconciled.progress;
+      if (reconciled.cleared || reconciled.reset) await saveWorkProgress(project.id, nextProgress);
+      if (!active) return;
+      loadedMapRevision.current = latest.updatedAt;
+      setMap(latest);
+      setProgress(nextProgress);
+      setSelectedCell(null);
+      setError(null);
+      setLastMappingMessage(`已加载最新自动提取结果（revision ${latest.updatedAt}）。`);
+    };
+    void refreshIfChanged().catch((cause) => { if (active) setError(toProjectErrorMessage(cause)); });
+    return () => { active = false; };
+  }, [loadPatternMap, loadWorkProgress, persistEmptyProgress, project, saveWorkProgress]));
+
   useEffect(() => { saveWorkbenchPreferences(project.id, preferences); }, [preferences, project.id]);
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -119,6 +148,9 @@ function WorkbenchEditor({ project }: { project: PatternProject }) {
 
   const readiness = getWorkbenchReadiness(project, map);
   const usableMap = readiness.ready ? map : null;
+  const mapRevision = usableMap?.updatedAt ?? 'none';
+  const calibrationRevision = calibration?.updatedAt ?? 'none';
+  const overlayCacheRevision = `${project.id}:${mapRevision}:${calibrationRevision}`;
   const contain = useMemo(() => project.image && viewportSize.width > 0 && viewportSize.height > 0
     ? calculateContainLayout(viewportSize.width, viewportSize.height, project.image.width, project.image.height)
     : null, [project.image, viewportSize]);
@@ -135,18 +167,21 @@ function WorkbenchEditor({ project }: { project: PatternProject }) {
     return usableMap?.palette[0]?.slot ?? null;
   }, [preferences.lastSelectedSlot, progress?.currentPaletteSlot, usableMap]);
   const actualSelectedSlot = selectedSlot && usableMap?.palette.some((entry) => entry.slot === selectedSlot) ? selectedSlot : selectableSlots;
+  const highlightCacheKey = `${overlayCacheRevision}:${actualSelectedSlot ?? 'none'}`;
   const boardGrid = useMemo(() => usableMap ? calculateBoardGrid(usableMap.rows, usableMap.columns, project.boardRows, project.boardColumns) : null, [project.boardColumns, project.boardRows, usableMap]);
   const currentBoard = useMemo(() => usableMap && progress ? getBoardBounds(Math.min(progress.currentBoardRow, (boardGrid?.boardRowCount ?? 1) - 1), Math.min(progress.currentBoardColumn, (boardGrid?.boardColumnCount ?? 1) - 1), usableMap.rows, usableMap.columns, project.boardRows, project.boardColumns) : null, [boardGrid, progress, project.boardColumns, project.boardRows, usableMap]);
   const boardIndices = useMemo(() => currentBoard && usableMap ? getCellsInBoard(currentBoard.boardRow, currentBoard.boardColumn, usableMap.rows, usableMap.columns, project.boardRows, project.boardColumns) : [], [currentBoard, project.boardColumns, project.boardRows, usableMap]);
   const completed = useMemo(() => progress ? completedSet(progress) : new Set<number>(), [progress]);
   const boardIndexSet = useMemo(() => new Set(boardIndices), [boardIndices]);
   const highlight = useMemo(() => usableMap && calibration ? (() => {
+    // 显式引用 revision 作为 SVG 高亮缓存键的一部分，slot 改变后不会复用旧 path。
+    void highlightCacheKey;
     // 只为当前实体板生成路径，避免切换板块时构建整张图纸的 SVG 覆盖层。
     const all = findIndicesForSlot(usableMap, actualSelectedSlot).filter((index) => boardIndexSet.has(index));
     const visible = showOnlyRemaining ? all.filter((index) => !completed.has(index)) : all;
     return { indices: visible, path: generateCellsPath(visible, usableMap.rows, usableMap.columns, calibration) };
-  })() : null, [actualSelectedSlot, boardIndexSet, calibration, completed, showOnlyRemaining, usableMap]);
-  const completedPath = useMemo(() => usableMap && calibration ? generateCellsPath([...completed].filter((index) => boardIndexSet.has(index)), usableMap.rows, usableMap.columns, calibration) : '', [boardIndexSet, calibration, completed, usableMap]);
+  })() : null, [actualSelectedSlot, boardIndexSet, calibration, completed, highlightCacheKey, showOnlyRemaining, usableMap]);
+  const completedPath = useMemo(() => { void overlayCacheRevision; return usableMap && calibration ? generateCellsPath([...completed].filter((index) => boardIndexSet.has(index)), usableMap.rows, usableMap.columns, calibration) : ''; }, [boardIndexSet, calibration, completed, overlayCacheRevision, usableMap]);
   const coordinates = useMemo(() => {
     if (!usableMap) return [];
     const result = findIndicesForSlot(usableMap, actualSelectedSlot)

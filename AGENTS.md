@@ -8,9 +8,11 @@
 
 ## 数据建模
 
-- `PatternCell.colorCode` 必须保存完整色号字符串，例如 `H18`。
-- 不得仅凭 RGB、近似颜色或颜色聚类合并色号。
-- `displayColor` 只用于显示；统计、筛选和导航必须根据 `colorCode`。
+- `PaletteEntry.slot` 是 PatternMap 格子的稳定颜色身份；`cellPaletteSlots` 不得写入 code、RGB、displayColor 或 palette 数组下标。
+- H18/H22 等相近颜色必须保持独立 slot；不得仅凭 RGB、近似颜色或颜色聚类合并色号。
+- `displayColor` 只用于显示；统计、筛选、自动提取、导航和完成进度必须根据稳定 slot。
+- `PatternMapV1` 与 `WorkProgressV1` 必须独立保存。完成状态、当前板和导航位置绝不写回 PatternMap。
+- `boardRows` / `boardColumns` 是实体板尺寸，和图纸总行列独立；不得假设 104 × 104 必须拆成四块 52 × 52。
 - 新增持久化实现必须遵守 `ProjectRepository` 接口。
 
 ## 代码结构
@@ -20,6 +22,8 @@
 - 图片分析逻辑必须与 UI 分离，未来放在独立 feature/service 中。
 - 核心逻辑使用清晰的中文注释。
 - 工作台不得长期渲染一个格子对应一个独立 `Pressable`；优先板块或可视区域渲染。
+- `workbench` 是原图检查模式；`/project/[id]/make` 是空板制作模式，禁止在 make 页面读取或展示原图。
+- 自动提取和 OCR 结果必须经过可见审查；不确定结果不得静默覆盖用户数据。
 
 ## 验证
 
