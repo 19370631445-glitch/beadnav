@@ -18,7 +18,7 @@ describe('Phase 4.1 空板拼豆制作', () => {
   it('104×104 空板使用网格和合并路径，不生成 10816 个格子模型', () => {
     const map = fixture();
     const progress = createEmptyWorkProgress('make-project', map, now);
-    const model = buildEmptyBoardRenderModel(map, progress, getBoardBounds(0, 0, 104, 104, 104, 104), 104, 104, 1);
+    const model = buildEmptyBoardRenderModel(map, progress.completedCellIndices, getBoardBounds(0, 0, 104, 104, 104, 104), 104, 104, 1);
     expect(model.completedLayers).toHaveLength(0);
     expect(model.pendingSelectedIndices).toEqual([0, 1, 105]);
     expect((model.minorGridPath.match(/M /g) ?? []).length + (model.majorGridPath.match(/M /g) ?? []).length).toBe(210);
@@ -27,7 +27,7 @@ describe('Phase 4.1 空板拼豆制作', () => {
   it('未完成格保持空白，当前 H18 只高亮 H18 的稳定 slot 位置', () => {
     const map = fixture();
     const progress = createEmptyWorkProgress('make-project', map, now);
-    const model = buildEmptyBoardRenderModel(map, progress, getBoardBounds(0, 0, 104, 104, 104, 104), 104, 104, 1);
+    const model = buildEmptyBoardRenderModel(map, progress.completedCellIndices, getBoardBounds(0, 0, 104, 104, 104, 104), 104, 104, 1);
     expect(model.pendingSelectedIndices).toEqual([0, 1, 105]);
     expect(model.pendingSelectedIndices).not.toContain(2);
     expect(model.selectedCompleted).toBe(0);
@@ -37,7 +37,7 @@ describe('Phase 4.1 空板拼豆制作', () => {
     const map = fixture();
     let progress = createEmptyWorkProgress('make-project', map, now);
     progress = toggleCompleted(progress, 0, true, '2026-07-30T14:01:00.000Z');
-    const h22 = buildEmptyBoardRenderModel(map, progress, getBoardBounds(0, 0, 104, 104, 104, 104), 104, 104, 2);
+    const h22 = buildEmptyBoardRenderModel(map, progress.completedCellIndices, getBoardBounds(0, 0, 104, 104, 104, 104), 104, 104, 2);
     expect(h22.completedLayers).toEqual([expect.objectContaining({ slot: 1, count: 1 })]);
     expect(h22.pendingSelectedIndices).toEqual([2, 106]);
   });
@@ -46,7 +46,7 @@ describe('Phase 4.1 空板拼豆制作', () => {
     const map = fixture();
     let progress = createEmptyWorkProgress('make-project', map, now);
     progress = toggleCompleted(toggleCompleted(progress, 0, true, now), 2, true, now);
-    const model = buildEmptyBoardRenderModel(map, progress, getBoardBounds(0, 0, 104, 104, 104, 104), 104, 104, null);
+    const model = buildEmptyBoardRenderModel(map, progress.completedCellIndices, getBoardBounds(0, 0, 104, 104, 104, 104), 104, 104, null);
     expect(model.completedLayers.map((layer) => layer.slot).sort()).toEqual([1, 2]);
   });
 

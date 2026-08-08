@@ -93,6 +93,11 @@ export interface WorkProgressV1 {
   currentPaletteSlot: number | null;
   selectedCellIndex: number | null;
   navigationOrder: NavigationOrder;
+  /**
+   * Phase 4.3 的制作撤销栈，只记录空板制作页最近标记完成的格子。
+   * 这是向后兼容的可选字段；旧项目读取时按空数组处理，不需要迁移。
+   */
+  makeUndoHistory?: number[];
   createdAt: string;
   updatedAt: string;
 }
