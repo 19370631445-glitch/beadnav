@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type GestureResponderEvent, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { G, Path, Rect } from 'react-native-svg';
 import { PrimaryButton } from '@/components/ui/primary-button';
@@ -24,7 +24,11 @@ const MIN_ZOOM = 1;
 const MAX_ZOOM = 10;
 const NAVIGATION_ZOOM = 3;
 
-export function EmptyBoardCanvas({
+/**
+ * 空板只维护少量 SVG Path：网格、按 slot 合并的完成层、当前色号提示层和单个目标。
+ * memo 避免颜色任务列表的筛选/排序让 104×104 板重复生成 SVG。
+ */
+export const EmptyBoardCanvas = memo(function EmptyBoardCanvas({
   bounds,
   physicalBoardRows,
   physicalBoardColumns,
@@ -68,18 +72,22 @@ export function EmptyBoardCanvas({
     return () => element.removeEventListener('wheel', onWheel);
   }, [contain.offsetX, contain.offsetY, pan.x, pan.y, zoom]);
 
+  const returnToTarget = useCallback(() => {
+    if (selectedIndex === null) return;
+    const center = emptyBoardCellCenter(selectedIndex, bounds, physicalBoardRows, physicalBoardColumns, patternColumns);
+    if (!center) return;
+    setZoom(NAVIGATION_ZOOM);
+    setPan({
+      x: viewportSize.width / 2 - contain.offsetX - center.x * contain.displayedImageWidth * NAVIGATION_ZOOM,
+      y: viewportSize.height / 2 - contain.offsetY - center.y * contain.displayedImageHeight * NAVIGATION_ZOOM,
+    });
+  }, [bounds, contain.displayedImageHeight, contain.displayedImageWidth, contain.offsetX, contain.offsetY, patternColumns, physicalBoardColumns, physicalBoardRows, selectedIndex, viewportSize.height, viewportSize.width]);
+
   useEffect(() => {
     if (selectedIndex === null) return undefined;
-    const center = emptyBoardCellCenter(selectedIndex, bounds, physicalBoardRows, physicalBoardColumns, patternColumns);
-    if (!center) return undefined;
     let pulseTimer: ReturnType<typeof setInterval> | null = null;
     const startTimer = setTimeout(() => {
-      // 导航目标进入视野中心；图片、已完成层和高亮层共享同一个 SVG transform。
-      setZoom(NAVIGATION_ZOOM);
-      setPan({
-        x: viewportSize.width / 2 - contain.offsetX - center.x * contain.displayedImageWidth * NAVIGATION_ZOOM,
-        y: viewportSize.height / 2 - contain.offsetY - center.y * contain.displayedImageHeight * NAVIGATION_ZOOM,
-      });
+      returnToTarget();
       setNavigationMarkerVisible(true);
       let pulseCount = 0;
       pulseTimer = setInterval(() => {
@@ -95,7 +103,7 @@ export function EmptyBoardCanvas({
       clearTimeout(startTimer);
       if (pulseTimer) clearInterval(pulseTimer);
     };
-  }, [bounds, contain.displayedImageHeight, contain.displayedImageWidth, contain.offsetX, contain.offsetY, patternColumns, physicalBoardColumns, physicalBoardRows, selectedIndex, viewportSize.height, viewportSize.width]);
+  }, [returnToTarget, selectedIndex]);
 
   const resetView = () => { setZoom(MIN_ZOOM); setPan({ x: 0, y: 0 }); };
   const zoomAtCenter = (next: number) => {
@@ -105,6 +113,13 @@ export function EmptyBoardCanvas({
     const imageY = (point.y - contain.offsetY - pan.y) / zoom;
     setPan({ x: point.x - contain.offsetX - imageX * nextZoom, y: point.y - contain.offsetY - imageY * nextZoom });
     setZoom(nextZoom);
+  };
+
+  const pressAt = (localX: number, localY: number) => {
+    const normalizedX = (localX - contain.offsetX - pan.x) / zoom / contain.displayedImageWidth;
+    const normalizedY = (localY - contain.offsetY - pan.y) / zoom / contain.displayedImageHeight;
+    const index = emptyBoardPointToGlobalIndex(normalizedX, normalizedY, bounds, physicalBoardRows, physicalBoardColumns, patternColumns);
+    if (index !== null) onCellPress(index);
   };
 
   const onPointerDown = (event: unknown) => {
@@ -135,17 +150,9 @@ export function EmptyBoardCanvas({
     if (current.moved) return;
     const rect = target?.getBoundingClientRect?.();
     if (!rect) return;
-    const localX = (native.clientX ?? current.lastX) - rect.left;
-    const localY = (native.clientY ?? current.lastY) - rect.top;
-    pressAt(localX, localY);
+    pressAt((native.clientX ?? current.lastX) - rect.left, (native.clientY ?? current.lastY) - rect.top);
   };
 
-  const pressAt = (localX: number, localY: number) => {
-    const normalizedX = (localX - contain.offsetX - pan.x) / zoom / contain.displayedImageWidth;
-    const normalizedY = (localY - contain.offsetY - pan.y) / zoom / contain.displayedImageHeight;
-    const index = emptyBoardPointToGlobalIndex(normalizedX, normalizedY, bounds, physicalBoardRows, physicalBoardColumns, patternColumns);
-    if (index !== null) onCellPress(index);
-  };
   const onNativeResponderGrant = (event: GestureResponderEvent) => {
     const { locationX, locationY } = event.nativeEvent;
     nativePointer.current = { startX: locationX, startY: locationY, lastX: locationX, lastY: locationY, moved: false };
@@ -155,12 +162,7 @@ export function EmptyBoardCanvas({
     if (!current) return;
     const { locationX, locationY } = event.nativeEvent;
     const moved = current.moved || Math.hypot(locationX - current.startX, locationY - current.startY) > 4;
-    if (moved) {
-      setPan((value) => ({
-        x: value.x + locationX - current.lastX,
-        y: value.y + locationY - current.lastY,
-      }));
-    }
+    if (moved) setPan((value) => ({ x: value.x + locationX - current.lastX, y: value.y + locationY - current.lastY }));
     nativePointer.current = { ...current, lastX: locationX, lastY: locationY, moved };
   };
   const onNativeResponderRelease = (event: GestureResponderEvent) => {
@@ -181,6 +183,7 @@ export function EmptyBoardCanvas({
         <Text style={styles.zoom}>{Math.round(zoom * 100)}%</Text>
         <PrimaryButton label="+" variant="secondary" onPress={() => zoomAtCenter(zoom * 1.25)} />
         <PrimaryButton label="重置视图" variant="secondary" onPress={resetView} />
+        <PrimaryButton label="回到当前目标" variant="secondary" onPress={returnToTarget} disabled={selectedIndex === null} />
       </View>
       <View
         ref={viewportRef}
@@ -197,7 +200,7 @@ export function EmptyBoardCanvas({
             <Path d={model.pendingSelectedPath} fill={selectedEntry?.displayColor ?? colors.primary} opacity={.48} stroke="#3A4D73" strokeWidth={.0018 / zoom} />
             <Path d={model.minorGridPath} fill="none" stroke="#CBD3E0" strokeWidth={.0007 / zoom} />
             <Path d={model.majorGridPath} fill="none" stroke="#77839A" strokeWidth={.0018 / zoom} />
-            {selectedPath ? <Path d={selectedPath} fill="#FFD84D" fillOpacity={navigationMarkerVisible ? .3 : .08} stroke="#D82D2D" opacity={navigationMarkerVisible ? 1 : .35} strokeWidth={.006 / zoom} /> : null}
+            {selectedPath ? <Path d={selectedPath} fill="#FFD84D" fillOpacity={navigationMarkerVisible ? .3 : .12} stroke="#D82D2D" opacity={navigationMarkerVisible ? 1 : .7} strokeWidth={.006 / zoom} /> : null}
           </G>
         </Svg>
         <View
@@ -214,15 +217,17 @@ export function EmptyBoardCanvas({
               })}
         />
         <View style={styles.hud} pointerEvents="none">
-          <Text style={styles.hudText}>{selectedEntry ? `${selectedEntry.code} 待完成 ${model.pendingSelectedIndices.length}` : '请选择色号'}</Text>
+          <Text style={styles.hudText}>{selectedEntry ? `${selectedEntry.code} · 待完成 ${model.pendingSelectedIndices.length}` : '请选择色号'}</Text>
+          {selectedIndex !== null ? <Text style={styles.hudText}>目标：第 {Math.floor(selectedIndex / patternColumns) + 1} 行 · 第 {selectedIndex % patternColumns + 1} 列</Text> : null}
           <Text style={styles.hudText}>实体板 {physicalBoardRows} × {physicalBoardColumns}</Text>
         </View>
       </View>
     </View>
   );
-}
+});
 
 const clampZoom = (value: number) => Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, value));
+
 const styles = StyleSheet.create({
   shell: { gap: 8 },
   toolbar: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' },

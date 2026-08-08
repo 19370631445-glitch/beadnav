@@ -1,6 +1,6 @@
 import type { BoardBounds } from '@/features/workbench/board-layout';
-import { toggleCompleted } from '@/features/workbench/completion-map';
 import { findNextIncomplete } from '@/features/workbench/navigation-order';
+import { completeMakeCellWithHistory } from '@/features/make/make-task-service';
 import type { PatternMapV1, WorkProgressV1 } from '@/types/pattern';
 
 export interface EmptyBoardLayer {
@@ -25,13 +25,13 @@ export interface EmptyBoardRenderModel {
  */
 export function buildEmptyBoardRenderModel(
   map: PatternMapV1,
-  progress: WorkProgressV1,
+  completedCellIndices: readonly number[],
   bounds: BoardBounds,
   physicalBoardRows: number,
   physicalBoardColumns: number,
   selectedSlot: number | null,
 ): EmptyBoardRenderModel {
-  const completed = new Set(progress.completedCellIndices);
+  const completed = new Set(completedCellIndices);
   const completedBySlot = new Map<number, { row: number; column: number }[]>();
   const pendingSelectedCells: { row: number; column: number; index: number }[] = [];
   let selectedTotal = 0;
@@ -136,7 +136,7 @@ export function completeEmptyBoardCellAndFindNext(
 ): { progress: WorkProgressV1; nextIndex: number | null } {
   if (!indicesInBounds(bounds, map.columns).has(index)) throw new Error('当前格不在正在制作的实体板内。');
   if (map.cellPaletteSlots[index] !== slot) throw new Error('当前格不属于所选色号。');
-  const completed = toggleCompleted(progress, index, true, now);
+  const completed = completeMakeCellWithHistory(progress, index, now);
   const nextIndex = findNextEmptyBoardCell(map, completed, slot, bounds, index);
   return {
     progress: {
